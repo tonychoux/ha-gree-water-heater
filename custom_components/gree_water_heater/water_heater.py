@@ -673,7 +673,7 @@ class GreeWaterHeater(WaterHeaterEntity):
         self.schedule_update_ha_state()
 
     async def async_turn_on(self, **kwargs):
-        await self.hass.async_add_executor_job(ft.partial(self.turn_on, **kwargs))
+        await self.hass.async_add_executor_job(ft(self.turn_on))
 
     async def async_turn_off(self, **kwargs):
-        await self.hass.async_add_executor_job(ft.partial(self.turn_off, **kwargs))
+        await self.hass.async_add_executor_job(ft(self.turn_off))
