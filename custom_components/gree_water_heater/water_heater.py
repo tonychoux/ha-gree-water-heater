@@ -124,7 +124,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class GreeWaterHeater(WaterHeaterEntity):
     def __init__(self, hass, name, ip_addr, port, mac_addr, timeout, temp_sensor_entity_id,target_temp_entity_id,hvac_modes,target_temp_step, encryption_version, disable_available_check, max_online_attempts, encryption_key=None, uid=None):
-        _LOGGER.info('Initialize the GREE Water Heater device')
+        _LOGGER.debug('Initialize the GREE Water Heater device')
         self.hass = hass
         self._name = name
         self._ip_addr = ip_addr
@@ -161,7 +161,7 @@ class GreeWaterHeater(WaterHeaterEntity):
 
 
         if encryption_key:
-            _LOGGER.info('Using configured encryption key: {}'.format(encryption_key))
+            _LOGGER.debug('Using configured encryption key: {}'.format(encryption_key))
             self._encryption_key = encryption_key.encode("utf8")
             if encryption_version == 1:
                 # Cipher to use to encrypt/decrypt
@@ -183,17 +183,28 @@ class GreeWaterHeater(WaterHeaterEntity):
 
 
         if temp_sensor_entity_id:
-            _LOGGER.info('Setting up temperature sensor: ' + str(temp_sensor_entity_id))
+            _LOGGER.debug('Setting up temperature sensor: ' + str(temp_sensor_entity_id))
             async_track_state_change_event(hass, temp_sensor_entity_id, self._async_temp_sensor_changed)
 
 
         if target_temp_entity_id:
-            _LOGGER.info('Setting up target temp entity: ' + str(target_temp_entity_id))
+            _LOGGER.debug('Setting up target temp entity: ' + str(target_temp_entity_id))
             async_track_state_change_event(hass, target_temp_entity_id, self._async_target_temp_entity_state_changed)
 
     async def async_first_sync(self):
         """首次同步状态，后台执行，不阻塞主线程。"""
         await self.hass.async_add_executor_job(self.update)
+        # 集成启动时仅此一条 INFO：设备是否连接成功。后续轮询细节全部 DEBUG。
+        if self.available:
+            _LOGGER.info(
+                "Gree water heater connected successfully: %s (%s)",
+                self._name, self._ip_addr,
+            )
+        else:
+            _LOGGER.warning(
+                "Gree water heater initial connection failed: %s (%s)",
+                self._name, self._ip_addr,
+            )
         # 需要时可调用 self.async_write_ha_state() 更新界面
         self.async_write_ha_state()
         # 首次同步完成后，通知子实体重算 available（添加时主实体可能尚未 online）
@@ -217,11 +228,11 @@ class GreeWaterHeater(WaterHeaterEntity):
         return s + (aesBlockSize - len(s) % aesBlockSize) * chr(aesBlockSize - len(s) % aesBlockSize)            
 
     def FetchResult(self, cipher, ip_addr, port, timeout, json):
-        _LOGGER.info('Fetching(%s, %s, %s, %s)' % (ip_addr, port, timeout, json))
+        _LOGGER.debug('Fetching(%s, %s, %s, %s)' % (ip_addr, port, timeout, json))
         clientSock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         clientSock.settimeout(timeout)
         clientSock.sendto(bytes(json, "utf-8"), (ip_addr, port))
-        _LOGGER.info('3')
+        _LOGGER.debug('3')
         data, addr = clientSock.recvfrom(64000)
         receivedJson = simplejson.loads(data)
         clientSock.close()
@@ -240,7 +251,7 @@ class GreeWaterHeater(WaterHeaterEntity):
         return loadedJsonPack
 
     def GetDeviceKey(self):
-        _LOGGER.info('Retrieving HVAC encryption key')
+        _LOGGER.debug('Retrieving HVAC encryption key')
         GENERIC_GREE_DEVICE_KEY = "a3K8Bx%2r8Y7#xDh"
         cipher = AES.new(GENERIC_GREE_DEVICE_KEY.encode("utf8"), AES.MODE_ECB)
         pack = base64.b64encode(cipher.encrypt(self.Pad('{"mac":"' + str(self._mac_addr) + '","t":"bind","uid":0}').encode("utf8"))).decode('utf-8')
@@ -253,7 +264,7 @@ class GreeWaterHeater(WaterHeaterEntity):
             self._online_attempts = 0
             return False
         else:
-            _LOGGER.info('Fetched device encryption key: %s' % str(self._encryption_key))
+            _LOGGER.debug('Fetched device encryption key: %s' % str(self._encryption_key))
             self.CIPHER = AES.new(self._encryption_key, AES.MODE_ECB)
             self._device_online = True
             self._online_attempts = 0
@@ -271,7 +282,7 @@ class GreeWaterHeater(WaterHeaterEntity):
         return (pack, tag)
 
     def GetDeviceKeyGCM(self):
-        _LOGGER.info('Retrieving HVAC encryption key')
+        _LOGGER.debug('Retrieving HVAC encryption key')
         GENERIC_GREE_DEVICE_KEY = b'{yxAHAY_Lm6pbC/<'
         plaintext = '{"cid":"' + str(self._mac_addr) + '", "mac":"' + str(self._mac_addr) + '","t":"bind","uid":0}'
         pack, tag = self.EncryptGCM(GENERIC_GREE_DEVICE_KEY, plaintext)
@@ -284,7 +295,7 @@ class GreeWaterHeater(WaterHeaterEntity):
             self._online_attempts = 0
             return False
         else:
-            _LOGGER.info('Fetched device encryption key: %s' % str(self._encryption_key))
+            _LOGGER.debug('Fetched device encryption key: %s' % str(self._encryption_key))
             self._device_online = True
             self._online_attempts = 0
             return True
@@ -312,31 +323,31 @@ class GreeWaterHeater(WaterHeaterEntity):
 
     def SetAcOptions(self, acOptions, newOptionsToOverride, optionValuesToOverride = None):
         if not (optionValuesToOverride is None):
-            _LOGGER.info('Setting acOptions with retrieved HVAC values')
+            _LOGGER.debug('Setting acOptions with retrieved HVAC values')
             # 设备通常只返回它实际支持的字段，长度可能少于请求的字段数。
             # 必须按实际返回长度安全配对，否则用固定下标取值会 IndexError，
             # 导致整个 SyncState 中断、HA 实体状态永远不更新。
             if isinstance(optionValuesToOverride, dict):
                 for key, value in optionValuesToOverride.items():
                     if key in acOptions:
-                        _LOGGER.info('Setting %s: %s' % (key, value))
+                        _LOGGER.debug('Setting %s: %s' % (key, value))
                         acOptions[key] = value
             else:
-                _LOGGER.info('Device returned %s values for %s requested fields',
+                _LOGGER.debug('Device returned %s values for %s requested fields',
                              len(optionValuesToOverride), len(newOptionsToOverride))
                 for i, key in enumerate(newOptionsToOverride):
                     if i >= len(optionValuesToOverride):
                         _LOGGER.debug('Device did not return field %s (index %s); keeping previous value', key, i)
                         continue
-                    _LOGGER.info('Setting %s: %s' % (key, optionValuesToOverride[i]))
+                    _LOGGER.debug('Setting %s: %s' % (key, optionValuesToOverride[i]))
                     acOptions[key] = optionValuesToOverride[i]
-            _LOGGER.info('Done setting acOptions')
+            _LOGGER.debug('Done setting acOptions')
         else:
-            _LOGGER.info('Overwriting acOptions with new settings')
+            _LOGGER.debug('Overwriting acOptions with new settings')
             for key, value in newOptionsToOverride.items():
-                _LOGGER.info('Overwriting %s: %s' % (key, value))
+                _LOGGER.debug('Overwriting %s: %s' % (key, value))
                 acOptions[key] = value
-            _LOGGER.info('Done overwriting acOptions')
+            _LOGGER.debug('Done overwriting acOptions')
         return acOptions
 
     def SendStateToAc(self, timeout):
@@ -358,7 +369,7 @@ class GreeWaterHeater(WaterHeaterEntity):
             sentJsonPayload = '{"cid":"app","i":0,"pack":"' + pack + '","t":"pack","tcid":"' + str(self._mac_addr) + '","uid":{}'.format(self._uid) + ',"tag":"' + tag +'"}'
             cipher = self.GetGCMCipher(self._encryption_key)
         receivedJsonPayload = self.FetchResult(cipher, self._ip_addr, self._port, timeout, sentJsonPayload)
-        _LOGGER.info('Done sending state to HVAC: ' + str(receivedJsonPayload))
+        _LOGGER.debug('Done sending state to HVAC: ' + str(receivedJsonPayload))
 
     def UpdateHATargetTemperature(self):
         # SetTemInt 是设定温度的直接值（如 50 = 50°C），无 +100 偏移、无需 ÷10。
@@ -372,7 +383,7 @@ class GreeWaterHeater(WaterHeaterEntity):
                 attr = target_temp_state.attributes
                 if MIN_TEMP <= self._target_temperature <= MAX_TEMP:
                     self.hass.states.async_set(self._target_temp_entity_id, float(self._target_temperature), attr)
-        _LOGGER.info('HA target temperature set from SetTemInt: %s', self._target_temperature)
+        _LOGGER.debug('HA target temperature set from SetTemInt: %s', self._target_temperature)
 
 
 
@@ -387,7 +398,7 @@ class GreeWaterHeater(WaterHeaterEntity):
             else:
                 _LOGGER.warning("Unexpected Wmod value %s, defaulting mode to off", wmod)
                 self._hvac_mode = STATE_OFF
-        _LOGGER.info('HA operation mode set according to HVAC state to: ' + str(self._hvac_mode))
+        _LOGGER.debug('HA operation mode set according to HVAC state to: ' + str(self._hvac_mode))
 
     def UpdateHACurrentTemperature(self):
         if not self._temp_sensor_entity_id:
@@ -395,7 +406,7 @@ class GreeWaterHeater(WaterHeaterEntity):
             if wat is not None:
                 temp = wat - TEMP_OFFSET if wat > TEMP_OFFSET else wat
                 self._current_temperature = self.hass.config.units.temperature(float(temp), self._unit_of_measurement)
-                _LOGGER.info('HA current temperature set from WatTmp: %s', self._current_temperature)
+                _LOGGER.debug('HA current temperature set from WatTmp: %s', self._current_temperature)
 
     def UpdateHAStateToCurrentACState(self):
         self.UpdateHATargetTemperature()
@@ -404,7 +415,7 @@ class GreeWaterHeater(WaterHeaterEntity):
 
     def SyncState(self, acOptions = {}):
         #Fetch current settings from HVAC
-        _LOGGER.info('Starting SyncState')
+        _LOGGER.debug('Starting SyncState')
 
         optionsToFetch = self._optionsToFetch
 
@@ -415,7 +426,7 @@ class GreeWaterHeater(WaterHeaterEntity):
             if not self._disable_available_check:
                 self._online_attempts +=1
                 if (self._online_attempts == self._max_online_attempts):
-                    _LOGGER.info('Could not connect with device %s times. Set it as offline.' % self._max_online_attempts)
+                    _LOGGER.debug('Could not connect with device %s times. Set it as offline.' % self._max_online_attempts)
                     self._device_online = False
                     self._online_attempts = 0
         else:
@@ -445,7 +456,7 @@ class GreeWaterHeater(WaterHeaterEntity):
             # Update HA state to current HVAC state
             self.UpdateHAStateToCurrentACState()
 
-            _LOGGER.info('Finished SyncState')
+            _LOGGER.debug('Finished SyncState')
             return receivedJsonPayload
 
     async def _async_temp_sensor_changed(self, event: Event[EventStateChangedData]) -> None:
@@ -453,7 +464,7 @@ class GreeWaterHeater(WaterHeaterEntity):
         old_state = event.data["old_state"]
         new_state = event.data["new_state"]
         s = str(old_state.state) if hasattr(old_state,'state') else "None"
-        _LOGGER.info('temp_sensor state changed | ' + str(entity_id) + ' from ' + s + ' to ' + str(new_state.state))
+        _LOGGER.debug('temp_sensor state changed | ' + str(entity_id) + ' from ' + s + ' to ' + str(new_state.state))
         # Handle temperature changes.
         if new_state is None:
             return
@@ -462,20 +473,20 @@ class GreeWaterHeater(WaterHeaterEntity):
 
     @callback
     def _async_update_current_temp(self, state):
-        _LOGGER.info('Thermostat updated with changed temp_sensor state | ' + str(state.state))
+        _LOGGER.debug('Thermostat updated with changed temp_sensor state | ' + str(state.state))
         unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
         try:
             _state = state.state
-            _LOGGER.info('Current state temp_sensor: ' + _state)
+            _LOGGER.debug('Current state temp_sensor: ' + _state)
             if self.represents_float(_state):
                 self._current_temperature = self.hass.config.units.temperature(
                     float(_state), unit)
-                _LOGGER.info('Current temp: ' + str(self._current_temperature))
+                _LOGGER.debug('Current temp: ' + str(self._current_temperature))
         except ValueError as ex:
             _LOGGER.error('Unable to update from temp_sensor: %s' % ex)
 
     def represents_float(self, s):
-        _LOGGER.info('temp_sensor state represents_float |' + str(s))
+        _LOGGER.debug('temp_sensor state represents_float |' + str(s))
         try: 
             float(s)
             return True
@@ -486,11 +497,11 @@ class GreeWaterHeater(WaterHeaterEntity):
         entity_id = event.data["entity_id"]
         old_state = event.data["old_state"]
         new_state = event.data["new_state"]
-        _LOGGER.info('target_temp_entity state changed | ' + str(entity_id) + ' from ' + (str(old_state.state) if hasattr(old_state,'state') else "None") + ' to ' + str(new_state.state))
+        _LOGGER.debug('target_temp_entity state changed | ' + str(entity_id) + ' from ' + (str(old_state.state) if hasattr(old_state,'state') else "None") + ' to ' + str(new_state.state))
         if new_state is None:
             return
         if new_state.state == "off" and (old_state is None or old_state.state is None):
-            _LOGGER.info('target_temp_entity state changed to off, but old state is None. Ignoring to avoid beeps.')
+            _LOGGER.debug('target_temp_entity state changed to off, but old state is None. Ignoring to avoid beeps.')
             return
         if int(float(new_state.state)) is self._target_temperature:
             # do nothing if state change is triggered due to Sync with HVAC
@@ -501,7 +512,7 @@ class GreeWaterHeater(WaterHeaterEntity):
     @callback
     def _async_update_current_target_temp(self, state):
         s = int(float(state.state))
-        _LOGGER.info('Updating HVAC with changed target_temp_entity state | ' + str(s))
+        _LOGGER.debug('Updating HVAC with changed target_temp_entity state | ' + str(s))
         if (s >= MIN_TEMP) and (s <= MAX_TEMP):
             self.SyncState({'SetTemInt': s})
             return
@@ -513,7 +524,7 @@ class GreeWaterHeater(WaterHeaterEntity):
 
     @property
     def should_poll(self):
-        _LOGGER.info('should_poll()')
+        _LOGGER.debug('should_poll()')
         # Return the polling state.
         return True
 
@@ -523,14 +534,14 @@ class GreeWaterHeater(WaterHeaterEntity):
             return True
         else:
             if self._device_online:
-                _LOGGER.info('available(): Device is online')
+                _LOGGER.debug('available(): Device is online')
                 return True
             else:
-                _LOGGER.info('available(): Device is offline')
+                _LOGGER.debug('available(): Device is offline')
                 return False
 
     def update(self) -> None:
-        _LOGGER.info('update()')
+        _LOGGER.debug('update()')
         if not self._encryption_key:
             if self.encryption_version == 1:
                 if self.GetDeviceKey():
@@ -545,7 +556,7 @@ class GreeWaterHeater(WaterHeaterEntity):
 
     @property
     def name(self):
-        _LOGGER.info('name(): ' + str(self._name))
+        _LOGGER.debug('name(): ' + str(self._name))
         # Return the name of the climate device.
         return self._name
 
@@ -562,12 +573,12 @@ class GreeWaterHeater(WaterHeaterEntity):
 
     @property
     def min_temp(self):
-        _LOGGER.info('min_temp(): ' + str(MIN_TEMP))
+        _LOGGER.debug('min_temp(): ' + str(MIN_TEMP))
         # Return the minimum temperature.
         return MIN_TEMP
     @property
     def max_temp(self):
-        _LOGGER.info('max_temp(): ' + str(MAX_TEMP))
+        _LOGGER.debug('max_temp(): ' + str(MAX_TEMP))
         # Return the maximum temperature.
         return MAX_TEMP
 
@@ -590,19 +601,19 @@ class GreeWaterHeater(WaterHeaterEntity):
 
     @property
     def current_operation(self):
-        _LOGGER.info('hvac_mode(): ' + str(self._hvac_mode))
+        _LOGGER.debug('hvac_mode(): ' + str(self._hvac_mode))
         # Return current operation mode ie. heat, cool, idle.
         return self._hvac_mode
 
     @property
     def current_temperature(self):
-        _LOGGER.info('current_temperature(): ' + str(self._current_temperature))
+        _LOGGER.debug('current_temperature(): ' + str(self._current_temperature))
         # Return the current temperature.
         return self._current_temperature
 
     @property
     def target_temperature(self):
-        _LOGGER.info('target_temperature(): ' + str(self._target_temperature))
+        _LOGGER.debug('target_temperature(): ' + str(self._target_temperature))
         # Return the temperature we try to reach.
         return self._target_temperature
 
@@ -629,19 +640,19 @@ class GreeWaterHeater(WaterHeaterEntity):
         return f"{hours:02d}:{minutes:02d}"
 
     def set_temperature(self, **kwargs) -> None:
-        _LOGGER.info('set_temperature(): ' + str(kwargs.get(ATTR_TEMPERATURE)))
+        _LOGGER.debug('set_temperature(): ' + str(kwargs.get(ATTR_TEMPERATURE)))
         # Set new target temperatures.
         if kwargs.get(ATTR_TEMPERATURE) is not None:
             # do nothing if HVAC is switched off
             if not (self._acOptions['Pow'] == 0):
                 # SetTemInt 是直接值（如 50 = 50°C），不再 ×10。
                 temp = int(kwargs.get(ATTR_TEMPERATURE))
-                _LOGGER.info('SyncState with SetTemInt=%s', temp)
+                _LOGGER.debug('SyncState with SetTemInt=%s', temp)
                 self.SyncState({ 'SetTemInt': temp })
                 self.schedule_update_ha_state()
 
     def set_operation_mode(self, hvac_mode) -> None:
-        _LOGGER.info('set_hvac_mode(): ' + str(hvac_mode))
+        _LOGGER.debug('set_hvac_mode(): ' + str(hvac_mode))
         # Set new operation mode.
         c = {}
         if (hvac_mode == STATE_OFF):
@@ -657,7 +668,7 @@ class GreeWaterHeater(WaterHeaterEntity):
         return self._hvac_modes
 
     def turn_on(self) -> None:
-        _LOGGER.info('turn_on(): ')
+        _LOGGER.debug('turn_on(): ')
         # Turn on.
         c = {'Pow': 1}
 
@@ -665,7 +676,7 @@ class GreeWaterHeater(WaterHeaterEntity):
         self.schedule_update_ha_state()
 
     def turn_off(self) -> None:
-        _LOGGER.info('turn_off(): ')
+        _LOGGER.debug('turn_off(): ')
         # Turn off.
         c = {'Pow': 0}
 
